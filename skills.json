@@ -1,0 +1,128 @@
+{
+  "skills": [
+    {
+      "name": "wallet_tracker",
+      "description": "Looks up balances, token holdings, and recent activity of an EVM wallet address.",
+      "trigger_phrases": [
+        "track wallet",
+        "wallet of",
+        "what does this wallet hold",
+        "0x"
+      ],
+      "inputs": {
+        "address": "string (0x... EVM address)",
+        "chain": "string (ethereum|base|arbitrum|optimism|polygon, default: ethereum)"
+      },
+      "api": {
+        "method": "GET",
+        "url": "https://api.etherscan.io/api?module=account&action=tokentx&address={{address}}&sort=desc",
+        "headers": {
+          "Accept": "application/json"
+        },
+        "auth_env": "ETHERSCAN_API_KEY"
+      },
+      "output_template": "Wallet {{address}} on {{chain}}:\n- Top holdings: {{top_tokens}}\n- Last activity: {{last_tx_time}}\n- Recent notable txs: {{notable_txs}}",
+      "enabled": true
+    },
+    {
+      "name": "token_analyzer",
+      "description": "Given a token symbol or contract address, return price, market cap, 24h change, liquidity, and red flags.",
+      "trigger_phrases": [
+        "analyze token",
+        "what is",
+        "token info",
+        "ca:"
+      ],
+      "inputs": {
+        "symbol_or_address": "string"
+      },
+      "api": {
+        "method": "GET",
+        "url": "https://api.dexscreener.com/latest/dex/search?q={{symbol_or_address}}",
+        "headers": { "Accept": "application/json" }
+      },
+      "red_flag_checks": [
+        "liquidity < $10k",
+        "ownership not renounced",
+        "top 10 holders > 80%",
+        "contract unverified"
+      ],
+      "output_template": "{{symbol}} ({{chain}})\nPrice: ${{price}} ({{change_24h}}%)\nMcap: ${{mcap}} | Liq: ${{liquidity}}\nFlags: {{flags}}",
+      "enabled": true
+    },
+    {
+      "name": "market_summarizer",
+      "description": "Produces a short daily or on-demand summary of the crypto market: BTC, ETH, top movers, fear/greed, and notable narratives.",
+      "trigger_phrases": [
+        "market",
+        "summary",
+        "what happened today",
+        "daily brief"
+      ],
+      "data_sources": [
+        { "name": "coingecko_global", "url": "https://api.coingecko.com/api/v3/global" },
+        { "name": "fear_greed", "url": "https://api.alternative.me/fng/?limit=1" },
+        { "name": "top_movers", "url": "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h" }
+      ],
+      "output_template": "Market brief:\nBTC: ${{btc_price}} ({{btc_24h}}%)\nETH: ${{eth_price}} ({{eth_24h}}%)\nTotal mcap: ${{total_mcap}} ({{total_24h}}%)\nFear/Greed: {{fng}}\nTop gainers: {{gainers}}\nTop losers: {{losers}}",
+      "enabled": true
+    },
+    {
+      "name": "telegram_responder",
+      "description": "Default handler for all incoming Telegram messages. Routes to other skills when matched, otherwise replies directly from reasoning.",
+      "trigger_phrases": ["*"],
+      "routing": {
+        "on_address_detected": "wallet_tracker",
+        "on_symbol_or_ca_detected": "token_analyzer",
+        "on_market_keywords": "market_summarizer",
+        "on_open_question": "web_research",
+        "default": "direct_reply"
+      },
+      "enabled": true
+    },
+    {
+      "name": "web_research",
+      "description": "Performs a web search and summarizes the top results with citations.",
+      "trigger_phrases": [
+        "search",
+        "look up",
+        "what's happening with",
+        "research"
+      ],
+      "inputs": { "query": "string" },
+      "api": {
+        "method": "GET",
+        "url": "https://api.tavily.com/search",
+        "body_template": { "query": "{{query}}", "max_results": 5 },
+        "auth_env": "TAVILY_API_KEY"
+      },
+      "output_template": "Summary: {{summary}}\n\nSources:\n{{sources}}",
+      "enabled": true
+    },
+    {
+      "name": "autonomous_alerts",
+      "description": "Background loop that checks configured watchlists on a schedule and pushes alerts to Telegram when thresholds are hit.",
+      "schedule_cron": "*/15 * * * *",
+      "watchlist": [
+        {
+          "type": "price",
+          "symbol": "BTC",
+          "condition": "change_24h > 5 or change_24h < -5"
+        },
+        {
+          "type": "wallet",
+          "address": "0x0000000000000000000000000000000000000000",
+          "chain": "ethereum",
+          "condition": "any new tx > $100000"
+        },
+        {
+          "type": "narrative",
+          "keywords": ["AI agents", "restaking", "DePIN"],
+          "condition": "mentions spike > 3x baseline"
+        }
+      ],
+      "output_template": "ALERT [{{type}}] {{subject}}: {{detail}}",
+      "enabled": true
+    }
+  ]
+}
